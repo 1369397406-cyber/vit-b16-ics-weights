@@ -1,0 +1,36 @@
+name: fetch-ics-weight
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install gdown
+        run: pip install -q gdown
+
+      - name: Download ViT-B/16+ICS from Google Drive
+        run: |
+          gdown --fuzzy "https://drive.google.com/file/d/1ZFMCBZ-lNFMeBD5K8PtJYJfYEk5D9isd/view"
+          ls -lh
+          for f in *.pth; do mv "$f" vit_base_ics_cfs_lup.pth; done
+          ls -lh vit_base_ics_cfs_lup.pth
+
+      - name: Check size
+        run: |
+          SZ=$(stat -c%s vit_base_ics_cfs_lup.pth)
+          echo "size = $SZ bytes"
+          if [ "$SZ" -lt 200000000 ]; then echo "too small, download failed"; exit 1; fi
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ics-v1
+          name: vit_base_ics_cfs_lup
+          body: ViT-B/16 + ICS pretrained weights from TransReID-SSL
+          files: vit_base_ics_cfs_lup.pth
