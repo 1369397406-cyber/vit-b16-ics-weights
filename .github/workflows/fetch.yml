@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write
+  issues: write
 
 jobs:
   fetch:
@@ -14,23 +15,57 @@ jobs:
       - name: Install gdown
         run: pip install -q gdown
 
-      - name: Download ViT-B/16+ICS from Google Drive
+      - name: Try download (multi-method)
         run: |
-          gdown --fuzzy "https://drive.google.com/file/d/1ZFMCBZ-lNFMeBD5K8PtJYJfYEk5D9isd/view"
-          ls -lh
-          for f in *.pth; do mv "$f" vit_base_ics_cfs_lup.pth; done
-          ls -lh vit_base_ics_cfs_lup.pth
+          set +e
+          URL="https://drive.google.com/file/d/1ZFMCBZ-lNFMeBD5K8PtJYJfYEk5D9isd/view"
+          ID="1ZFMCBZ-lNFMeBD5K8PtJYJfYEk5D9isd"
+          echo "=== attempt 1: gdown fuzzy ===" | tee log.txt
+          for i in 1 2 3; do
+            echo "--- round $i ---" | tee -a log.txt
+            gdown --fuzzy --continue "$URL" 2>&1 | tee -a log.txt
+            if ls -l *.pth 2>/dev/null | grep -q pth; then
+              SZ=$(stat -c%s $(ls -S *.pth | head -1))
+              if [ "$SZ" -gt 200000000 ]; then echo "OK gdown $SZ" | tee -a log.txt; break; fi
+            fi
+            sleep 20
+          done
 
-      - name: Check size
+          if ! ls -l *.pth 2>/dev/null | grep -q pth; then
+            echo "=== attempt 2: usercontent curl ===" | tee -a log.txt
+            curl -L -c cj.txt -b cj.txt -o ics_curl.pth \
+              "https://drive.usercontent.google.com/download?id=$ID&export=download&confirm=t" \
+              -w "HTTP %{http_code} got %{size_download} bytes\n" 2>&1 | tee -a log.txt
+          fi
+
+          echo "=== files ===" | tee -a log.txt
+          ls -lh | tee -a log.txt
+
+      - name: Normalize and verify
         run: |
-          SZ=$(stat -c%s vit_base_ics_cfs_lup.pth)
-          echo "size = $SZ bytes"
-          if [ "$SZ" -lt 200000000 ]; then echo "too small, download failed"; exit 1; fi
+          set +e
+          BIG=$(ls -S *.pth 2>/dev/null | head -1)
+          echo "candidate: $BIG" | tee -a log.txt
+          if [ -n "$BIG" ]; then
+            mv "$BIG" vit_base_ics_cfs_lup.pth
+            SZ=$(stat -c%s vit_base_ics_cfs_lup.pth)
+            echo "final size $SZ" | tee -a log.txt
+            if [ "$SZ" -gt 200000000 ]; then touch ICS_OK; fi
+          fi
+          ls -lh vit_base_ics_cfs_lup.pth 2>/dev/null | tee -a log.txt
 
       - name: Publish release
+        if: hashFiles('ICS_OK') != ''
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ics-v1
           name: vit_base_ics_cfs_lup
           body: ViT-B/16 + ICS pretrained weights from TransReID-SSL
           files: vit_base_ics_cfs_lup.pth
+
+      - name: Report failure as issue
+        if: hashFiles('ICS_OK') == ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh issue create --title "ICS download failed $(date -u +%H:%M)" --body-file log.txt || true
